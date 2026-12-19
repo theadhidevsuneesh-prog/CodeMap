@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeMap</title>
+<style>
+  body { margin:0; font:13px system-ui,sans-serif; background:#0d1117; color:#e6edf3; display:flex; height:100vh; }
+  aside { width:300px; overflow:auto; border-right:1px solid #30363d; padding:16px; }
+  svg { flex:1; height:100%; cursor:default; }
+  line { stroke:#30363d; } line.hot { stroke:#f0883e; }
+  circle { fill:#58a6ff; cursor:pointer; } circle.cycle { fill:#f85149; } circle.sel { fill:#fff; } circle.hit { fill:#f0883e; }
+  text { fill:#c9d1d9; font-size:11px; pointer-events:none; } .dim { opacity:.15; }
+  li { cursor:pointer; margin:3px 0; word-break:break-all; } h3 { margin-bottom:4px; }
+</style>
+</head>
+<body>
+<aside><h2 id="title"></h2><p id="counts"></p>
+  <h3>Riskiest to change</h3><ul id="hot"></ul>
+  <h3>Import cycles</h3><ul id="cyc"></ul>
+  <h3 id="selName">Click a file</h3><ul id="sel"></ul>
+</aside>
+<svg></svg>
+<script>
+const data = __DATA__;
+const names = Object.keys(data.graph);
+const W = 900, H = 700, svg = document.querySelector('svg');
+svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+const make = (tag, attrs) => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return svg.appendChild(n);
+};
+const nodes = new Map(names.map((name, i) => {
+  const a = i * 2.39996, r = 16 * Math.sqrt(i + 1);
+  return [name, { name, x: W / 2 + r * Math.cos(a), y: H / 2 + r * Math.sin(a) }];
+}));
+const edges = names.flatMap(n => data.graph[n].imports.map(t => [nodes.get(n), nodes.get(t)]));
+
+// Small force layout: nodes repel, imports pull, everything drifts to the centre.
+const list = [...nodes.values()];
+const rounds = list.length > 600 ? 60 : 300;
+for (let step = 0; step < rounds; step++) {
+  const cool = 1 - step / rounds;
+  const move = list.map(a => {
+    let dx = (W / 2 - a.x) * 0.01, dy = (H / 2 - a.y) * 0.015;
+    for (const b of list) {
+      if (a === b) continue;
+      const x = a.x - b.x, y = a.y - b.y, d2 = x * x + y * y + 0.1;
+      dx += x * 2500 / (d2 * Math.sqrt(d2)); dy += y * 2500 / (d2 * Math.sqrt(d2));
+    }
+    return [dx, dy];
+  });
+  for (const [a, b] of edges) {
+    const x = b.x - a.x, y = b.y - a.y, d = Math.hypot(x, y) || 1, f = (d - 90) * 0.03;
+    const i = list.indexOf(a), j = list.indexOf(b);
+    move[i][0] += x / d * f; move[i][1] += y / d * f; move[j][0] -= x / d * f; move[j][1] -= y / d * f;
+  }
+  list.forEach((n, i) => {
+    n.x += Math.max(-10, Math.min(10, move[i][0])) * cool;
+    n.y += Math.max(-10, Math.min(10, move[i][1])) * cool;
+  });
+}
+const xs = list.map(n => n.x), ys = list.map(n => n.y);
+if (list.length) svg.setAttribute('viewBox',
+  `${Math.min(...xs) - 60} ${Math.min(...ys) - 40} ${Math.max(...xs) - Math.min(...xs) + 120} ${Math.max(...ys) - Math.min(...ys) + 80}`);
+
+const inCycle = new Set(data.cycles.flat());
+const lines = edges.map(([a, b]) => [make('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y }), a, b]);
+for (const n of list) {
+  n.dot = make('circle', { cx: n.x, cy: n.y, r: 4 + Math.min(10, Math.sqrt(data.graph[n.name].lines) / 2), class: inCycle.has(n.name) ? 'cycle' : '' });
+  n.label = make('text', { x: n.x, y: n.y - 12, 'text-anchor': 'middle' });
+  n.label.textContent = n.name.split('/').pop();
+  n.dot.onclick = () => select(n.name);
+}
+
+function affectedBy(file) {
+  const seen = new Set([file]), queue = [file];
+  for (const f of queue) for (const n of names) if (!seen.has(n) && data.graph[n].imports.includes(f)) { seen.add(n); queue.push(n); }
+  return seen;
+}
+function select(file) {
+  const hit = affectedBy(file);
+  for (const n of list) {
+    n.dot.setAttribute('class', n.name === file ? 'sel' : hit.has(n.name) ? 'hit' : `dim ${inCycle.has(n.name) ? 'cycle' : ''}`);
+    n.label.setAttribute('class', hit.has(n.name) ? '' : 'dim');
+  }
+  for (const [el, a, b] of lines) el.setAttribute('class', hit.has(a.name) && hit.has(b.name) ? 'hot' : 'dim');
+  document.getElementById('selName').textContent = `${file}: ${hit.size - 1} file(s) affected`;
+  fill('sel', [...hit].filter(f => f !== file).map(f => [f, f]));
+}
+function fill(id, items) {
+  document.getElementById(id).replaceChildren(...(items.length ? items : [['None', null]]).map(([label, file]) => {
+    const li = document.createElement('li');
+    li.textContent = label;
+    if (file) li.onclick = () => select(file);
+    return li;
+  }));
+}
+document.getElementById('title').textContent = data.title;
+document.getElementById('counts').textContent = `${names.length} files · ${edges.length} imports · ${data.cycles.length} cycle(s)`;
+fill('hot', data.hotspots.map(h => [`${h.file} (${h.affected})`, h.file]));
+fill('cyc', data.cycles.map(c => [c.join(' ⇄ '), c[0]]));
+</script>
+</body>
+</html>

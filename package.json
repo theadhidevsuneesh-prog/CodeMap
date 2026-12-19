@@ -1,0 +1,10 @@
+{
+  "name": "codemap",
+  "version": "1.0.0",
+  "description": "Dependency maps and change-impact analysis for JS, TS and Python projects",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "codemap": "bin/codemap.js" },
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test" }
+}
